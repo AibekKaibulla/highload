@@ -1,0 +1,280 @@
+=== Q1 GetResults on a hot poll (4,000 votes), VoteLogic.results cache miss ===
+                                                        QUERY PLAN                                                        
+--------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate (actual time=2.735..3.416 rows=2 loops=1)
+   Group Key: o.option_id
+   Buffers: shared hit=267
+   ->  Nested Loop Left Join (actual time=0.258..3.108 rows=4000 loops=1)
+         Buffers: shared hit=267
+         ->  Index Only Scan using options_poll_id_option_id_key on options o (actual time=0.145..0.148 rows=2 loops=1)
+               Index Cond: (poll_id = 1)
+               Heap Fetches: 0
+               Buffers: shared hit=4
+         ->  Index Scan using votes_p08_poll_id_option_id_idx on votes_p08 v (actual time=0.058..1.321 rows=2000 loops=2)
+               Index Cond: ((poll_id = 1) AND (option_id = o.option_id))
+               Buffers: shared hit=263
+ Planning:
+   Buffers: shared hit=365
+ Planning Time: 3.706 ms
+ Execution Time: 3.537 ms
+(16 rows)
+
+=== Q2 CastVote, VoteLogic.cast ===
+                                                           QUERY PLAN                                                           
+--------------------------------------------------------------------------------------------------------------------------------
+ Insert on votes (actual time=1.126..1.130 rows=1 loops=1)
+   Conflict Resolution: NOTHING
+   Conflict Arbiter Indexes: votes_part_pkey
+   Tuples Inserted: 1
+   Conflicting Tuples: 0
+   Buffers: shared hit=97
+   InitPlan 2 (returns $1)
+     ->  Result (actual time=0.070..0.072 rows=1 loops=1)
+           Buffers: shared hit=4
+           InitPlan 1 (returns $0)
+             ->  Limit (actual time=0.069..0.070 rows=1 loops=1)
+                   Buffers: shared hit=4
+                   ->  Index Only Scan using options_poll_id_option_id_key on options (actual time=0.068..0.068 rows=1 loops=1)
+                         Index Cond: ((poll_id = 777) AND (option_id IS NOT NULL))
+                         Heap Fetches: 0
+                         Buffers: shared hit=4
+   ->  Result (actual time=0.073..0.073 rows=1 loops=1)
+         Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=9
+ Planning Time: 0.335 ms
+ Trigger for constraint votes_part_poll_id_option_id_fkey on votes_p05: time=1.146 calls=1
+ Trigger for constraint votes_part_user_id_fkey on votes_p05: time=0.830 calls=1
+ Execution Time: 3.222 ms
+(24 rows)
+
+=== Q3a ListPollsByCreator, polls part (creator 42) ===
+                                                QUERY PLAN                                                 
+-----------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.329..0.333 rows=5 loops=1)
+   Buffers: shared hit=4
+   ->  Index Only Scan using polls_creator_poll_cov_idx on polls (actual time=0.327..0.331 rows=5 loops=1)
+         Index Cond: ((creator_id = 42) AND (poll_id > 0))
+         Heap Fetches: 0
+         Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=56
+ Planning Time: 0.756 ms
+ Execution Time: 0.376 ms
+(10 rows)
+
+=== Q3b options for those polls, OLD code: poll_id BETWEEN min AND max ===
+                                                QUERY PLAN                                                
+----------------------------------------------------------------------------------------------------------
+ Index Only Scan using options_poll_pos_cov_idx on options (actual time=0.023..32.504 rows=80002 loops=1)
+   Index Cond: ((poll_id >= 42) AND (poll_id <= 40042))
+   Heap Fetches: 0
+   Buffers: shared hit=575
+ Planning:
+   Buffers: shared hit=17
+ Planning Time: 0.390 ms
+ Execution Time: 35.447 ms
+(8 rows)
+
+=== Q3c options for those polls, NEW code: poll_id = ANY(ids) ===
+                                              QUERY PLAN                                              
+------------------------------------------------------------------------------------------------------
+ Index Only Scan using options_poll_pos_cov_idx on options (actual time=0.066..0.180 rows=10 loops=1)
+   Index Cond: (poll_id = ANY ('{42,10042,20042,30042,40042}'::integer[]))
+   Heap Fetches: 0
+   Buffers: shared hit=19
+ Planning Time: 0.072 ms
+ Execution Time: 0.257 ms
+(6 rows)
+
+=== Q4 ListPolls page (100 polls) + their options ===
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
+ Limit (actual time=0.322..0.369 rows=100 loops=1)
+   Buffers: shared hit=4
+   ->  Index Scan using polls_pkey on polls (actual time=0.321..0.363 rows=100 loops=1)
+         Index Cond: (poll_id > 25000)
+         Buffers: shared hit=4
+ Planning Time: 0.050 ms
+ Execution Time: 0.390 ms
+(7 rows)
+
+                                              QUERY PLAN                                               
+-------------------------------------------------------------------------------------------------------
+ Index Only Scan using options_poll_pos_cov_idx on options (actual time=0.084..0.164 rows=200 loops=1)
+   Index Cond: (poll_id = ANY ($0))
+   Heap Fetches: 0
+   Buffers: shared hit=303
+   InitPlan 1 (returns $0)
+     ->  ProjectSet (actual time=0.002..0.006 rows=100 loops=1)
+           ->  Result (actual time=0.000..0.001 rows=1 loops=1)
+ Planning Time: 0.086 ms
+ Execution Time: 0.204 ms
+(9 rows)
+
+=== Q5 CounterReconciler (polls with votes in the last 120 s) ===
+                                                                             QUERY PLAN                                                                              
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Finalize HashAggregate (actual time=92.058..95.573 rows=3900 loops=1)
+   Group Key: votes.poll_id, votes.option_id
+   Batches: 1  Memory Usage: 1809kB
+   Buffers: shared hit=72070
+   ->  Gather (actual time=89.927..93.901 rows=4380 loops=1)
+         Workers Planned: 2
+         Workers Launched: 2
+         Buffers: shared hit=72070
+         ->  Partial HashAggregate (actual time=82.172..82.511 rows=1460 loops=3)
+               Group Key: votes.poll_id, votes.option_id
+               Batches: 1  Memory Usage: 913kB
+               Buffers: shared hit=72070
+               Worker 0:  Batches: 1  Memory Usage: 913kB
+               Worker 1:  Batches: 1  Memory Usage: 913kB
+               ->  Hash Join (actual time=19.203..74.669 rows=48532 loops=3)
+                     Hash Cond: (votes.poll_id = votes_17.poll_id)
+                     Buffers: shared hit=72070
+                     ->  Parallel Append (actual time=0.018..40.180 rows=211199 loops=3)
+                           Buffers: shared hit=4223
+                           ->  Parallel Seq Scan on votes_p09 votes_10 (actual time=0.010..8.034 rows=47916 loops=1)
+                                 Buffers: shared hit=317
+                           ->  Parallel Seq Scan on votes_p06 votes_7 (actual time=0.032..7.854 rows=47019 loops=1)
+                                 Buffers: shared hit=312
+                           ->  Parallel Seq Scan on votes_p08 votes_9 (actual time=0.004..7.252 rows=46881 loops=1)
+                                 Buffers: shared hit=310
+                           ->  Parallel Seq Scan on votes_p13 votes_14 (actual time=0.021..6.472 rows=46228 loops=1)
+                                 Buffers: shared hit=307
+                           ->  Parallel Seq Scan on votes_p01 votes_2 (actual time=0.011..5.027 rows=42656 loops=1)
+                                 Buffers: shared hit=284
+                           ->  Parallel Seq Scan on votes_p14 votes_15 (actual time=0.018..3.960 rows=42645 loops=1)
+                                 Buffers: shared hit=283
+                           ->  Parallel Seq Scan on votes_p03 votes_4 (actual time=0.005..5.655 rows=42371 loops=1)
+                                 Buffers: shared hit=281
+                           ->  Parallel Seq Scan on votes_p12 votes_13 (actual time=0.009..4.339 rows=40223 loops=1)
+                                 Buffers: shared hit=267
+                           ->  Parallel Seq Scan on votes_p07 votes_8 (actual time=0.006..1.660 rows=13003 loops=3)
+                                 Buffers: shared hit=261
+                           ->  Parallel Seq Scan on votes_p00 votes_1 (actual time=0.021..4.308 rows=38484 loops=1)
+                                 Buffers: shared hit=256
+                           ->  Parallel Seq Scan on votes_p10 votes_11 (actual time=0.033..4.087 rows=36489 loops=1)
+                                 Buffers: shared hit=242
+                           ->  Parallel Seq Scan on votes_p15 votes_16 (actual time=0.018..4.595 rows=36145 loops=1)
+                                 Buffers: shared hit=242
+                           ->  Parallel Seq Scan on votes_p04 votes_5 (actual time=0.016..3.233 rows=34817 loops=1)
+                                 Buffers: shared hit=235
+                           ->  Parallel Seq Scan on votes_p02 votes_3 (actual time=0.005..3.129 rows=32604 loops=1)
+                                 Buffers: shared hit=219
+                           ->  Parallel Seq Scan on votes_p05 votes_6 (actual time=0.003..3.183 rows=31060 loops=1)
+                                 Buffers: shared hit=209
+                           ->  Parallel Seq Scan on votes_p11 votes_12 (actual time=0.008..3.136 rows=29049 loops=1)
+                                 Buffers: shared hit=198
+                     ->  Hash (actual time=14.365..14.374 rows=1950 loops=3)
+                           Buckets: 2048  Batches: 1  Memory Usage: 85kB
+                           Buffers: shared hit=67841
+                           ->  HashAggregate (actual time=13.923..14.115 rows=1950 loops=3)
+                                 Group Key: votes_17.poll_id
+                                 Batches: 1  Memory Usage: 241kB
+                                 Buffers: shared hit=67841
+                                 Worker 0:  Batches: 1  Memory Usage: 241kB
+                                 Worker 1:  Batches: 1  Memory Usage: 241kB
+                                 ->  Append (actual time=0.082..10.580 rows=31096 loops=3)
+                                       Buffers: shared hit=67841
+                                       ->  Index Only Scan using votes_p00_created_at_poll_id_idx on votes_p00 votes_18 (actual time=0.082..0.739 rows=1844 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 5532
+                                             Buffers: shared hit=3926
+                                       ->  Index Only Scan using votes_p01_created_at_poll_id_idx on votes_p01 votes_19 (actual time=0.051..0.934 rows=1906 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 5718
+                                             Buffers: shared hit=4073
+                                       ->  Index Only Scan using votes_p02_created_at_poll_id_idx on votes_p02 votes_20 (actual time=0.050..0.617 rows=2267 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 6801
+                                             Buffers: shared hit=4796
+                                       ->  Index Only Scan using votes_p03_created_at_poll_id_idx on votes_p03 votes_21 (actual time=0.028..0.473 rows=1864 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 5592
+                                             Buffers: shared hit=4103
+                                       ->  Index Only Scan using votes_p04_created_at_poll_id_idx on votes_p04 votes_22 (actual time=0.032..0.505 rows=1889 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 5667
+                                             Buffers: shared hit=4151
+                                       ->  Index Only Scan using votes_p05_created_at_poll_id_idx on votes_p05 votes_23 (actual time=0.030..0.497 rows=1938 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 5814
+                                             Buffers: shared hit=4310
+                                       ->  Index Only Scan using votes_p06_created_at_poll_id_idx on votes_p06 votes_24 (actual time=0.022..0.527 rows=1887 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 5661
+                                             Buffers: shared hit=4145
+                                       ->  Index Only Scan using votes_p07_created_at_poll_id_idx on votes_p07 votes_25 (actual time=0.030..0.507 rows=1883 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 5649
+                                             Buffers: shared hit=4157
+                                       ->  Index Only Scan using votes_p08_created_at_poll_id_idx on votes_p08 votes_26 (actual time=0.030..0.503 rows=1924 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 5772
+                                             Buffers: shared hit=4202
+                                       ->  Index Only Scan using votes_p09_created_at_poll_id_idx on votes_p09 votes_27 (actual time=0.023..0.544 rows=2004 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 6012
+                                             Buffers: shared hit=4340
+                                       ->  Index Only Scan using votes_p10_created_at_poll_id_idx on votes_p10 votes_28 (actual time=0.028..0.582 rows=2191 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 6573
+                                             Buffers: shared hit=4721
+                                       ->  Index Only Scan using votes_p11_created_at_poll_id_idx on votes_p11 votes_29 (actual time=0.025..0.407 rows=1448 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 4344
+                                             Buffers: shared hit=3230
+                                       ->  Index Only Scan using votes_p12_created_at_poll_id_idx on votes_p12 votes_30 (actual time=0.038..0.543 rows=2106 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 6318
+                                             Buffers: shared hit=4667
+                                       ->  Index Only Scan using votes_p13_created_at_poll_id_idx on votes_p13 votes_31 (actual time=0.025..0.451 rows=1823 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 5469
+                                             Buffers: shared hit=4055
+                                       ->  Index Only Scan using votes_p14_created_at_poll_id_idx on votes_p14 votes_32 (actual time=0.023..0.552 rows=1976 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 5928
+                                             Buffers: shared hit=4298
+                                       ->  Index Only Scan using votes_p15_created_at_poll_id_idx on votes_p15 votes_33 (actual time=0.032..0.587 rows=2146 loops=3)
+                                             Index Cond: (created_at > (now() - '00:02:00'::interval))
+                                             Heap Fetches: 6438
+                                             Buffers: shared hit=4667
+ Planning:
+   Buffers: shared hit=1060
+ Planning Time: 8.867 ms
+ Execution Time: 97.443 ms
+(130 rows)
+
+=== Q6 idempotency key cleanup (hourly) ===
+                                                      QUERY PLAN                                                      
+----------------------------------------------------------------------------------------------------------------------
+ Delete on idempotency_keys (actual time=0.084..0.084 rows=0 loops=1)
+   Buffers: shared hit=2
+   ->  Index Scan using idempotency_keys_created_at_idx on idempotency_keys (actual time=0.083..0.083 rows=0 loops=1)
+         Index Cond: (created_at < (now() - '24:00:00'::interval))
+         Buffers: shared hit=2
+ Planning:
+   Buffers: shared hit=39
+ Planning Time: 0.565 ms
+ Execution Time: 0.296 ms
+(9 rows)
+
+=== Table and index sizes ===
+             relname             |  size   
+---------------------------------+---------
+ options                         | 6512 kB
+ options_poll_pos_cov_idx        | 5760 kB
+ users                           | 5096 kB
+ polls                           | 4552 kB
+ polls_creator_poll_cov_idx      | 4200 kB
+ options_poll_id_option_id_key   | 3312 kB
+ idempotency_keys                | 3080 kB
+ users_pkey                      | 2208 kB
+ options_pkey                    | 2208 kB
+ idempotency_keys_pkey           | 1200 kB
+ polls_pkey                      | 1112 kB
+ idempotency_keys_created_at_idx | 152 kB
+(12 rows)
+

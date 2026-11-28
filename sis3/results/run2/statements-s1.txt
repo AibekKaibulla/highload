@@ -1,0 +1,22 @@
+ calls | mean_ms | hit_pct | blks_per_call |                                                     query                                                      
+-------+---------+---------+---------------+----------------------------------------------------------------------------------------------------------------
+ 22189 |   0.580 |    99.9 |          11.4 | SELECT o.option_id, count(v.option_id) FROM options o LEFT JOIN votes v ON v.poll_id = o.poll_id AND v.option_
+ 23395 |   0.353 |   100.0 |          24.2 | INSERT INTO votes (poll_id, user_id, option_id) VALUES ($1, $2, $3) ON CONFLICT (poll_id, user_id) DO NOTHING 
+ 35403 |   0.161 |   100.0 |         152.8 | SELECT poll_id, option_id, text FROM options WHERE poll_id = ANY($1::int[]) ORDER BY poll_id, position
+ 16808 |   0.196 |   100.0 |           4.4 | SELECT poll_id, creator_id, question, (extract($2 FROM created_at) * $3)::bigint AS created_ms FROM polls WHER
+ 18595 |   0.084 |    99.3 |           4.0 | SELECT poll_id, creator_id, question, (extract($3 FROM created_at) * $4)::bigint AS created_ms FROM polls WHER
+ 57592 |   0.011 |         |           0.0 | BEGIN READ ONLY
+ 80987 |   0.007 |         |           0.0 | SET LOCAL statement_timeout = 1000
+ 23395 |   0.001 |         |           0.0 | BEGIN
+(8 rows)
+
+ wal_records |  wal  | fsyncs | ms_per_fsync 
+-------------+-------+--------+--------------
+      187899 | 11 MB |  21379 |         1.08
+(1 row)
+
+--- replica ---
+ calls | mean_ms | hit_pct | blks_per_call | query 
+-------+---------+---------+---------------+-------
+(0 rows)
+

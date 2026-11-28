@@ -1,0 +1,4 @@
+<!-- walreceiver sync -->
+| sync-on-vote | 598 | 6.9 | 30.8 | 69.2 | 273.2 | 99.98% | 14 |
+<!-- walreceiver async -->
+| sync-off-vote | 598 | 6.0 | 36.7 | 91.0 | 174.2 | 99.96% | 13 |

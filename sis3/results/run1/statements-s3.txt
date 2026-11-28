@@ -1,0 +1,24 @@
+ calls | mean_ms | hit_pct | blks_per_call |                                                     query                                                      
+-------+---------+---------+---------------+----------------------------------------------------------------------------------------------------------------
+ 31127 |   0.556 |   100.0 |          31.0 | INSERT INTO votes (poll_id, user_id, option_id) VALUES ($1, $2, $3) ON CONFLICT (poll_id, user_id) DO NOTHING 
+ 31127 |   0.014 |         |           0.0 | SET LOCAL statement_timeout = 1000
+ 31127 |   0.001 |         |           0.0 | BEGIN
+(3 rows)
+
+ wal_records |  wal  | fsyncs | ms_per_fsync 
+-------------+-------+--------+--------------
+      258843 | 26 MB |  26976 |         0.98
+(1 row)
+
+--- replica ---
+ calls | mean_ms | hit_pct | blks_per_call |                                                     query                                                      
+-------+---------+---------+---------------+----------------------------------------------------------------------------------------------------------------
+ 24584 |   1.225 |   100.0 |         201.7 | SELECT o.option_id, count(v.user_id) FROM options o LEFT JOIN votes v ON v.poll_id = o.poll_id AND v.option_id
+ 37197 |   0.160 |   100.0 |         150.8 | SELECT poll_id, option_id, text FROM options WHERE poll_id = ANY($1::int[]) ORDER BY poll_id, position
+ 17406 |   0.180 |   100.0 |           4.4 | SELECT poll_id, creator_id, question, (extract($2 FROM created_at) * $3)::bigint AS created_ms FROM polls WHER
+ 19791 |   0.094 |   100.0 |           4.0 | SELECT poll_id, creator_id, question, (extract(epoch FROM created_at) * 1000)::bigint AS created_ms FROM polls
+ 61781 |   0.013 |         |           0.0 | BEGIN READ ONLY
+ 61781 |   0.005 |         |           0.0 | SET LOCAL statement_timeout = 1000
+   410 |   0.008 |         |           0.0 | SELECT pg_is_in_recovery(), CASE WHEN pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() THEN $1 ELSE COALES
+(7 rows)
+

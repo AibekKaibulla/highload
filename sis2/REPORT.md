@@ -1,7 +1,7 @@
-# SIS #2 — Protocol implementation: measurements and decisions
+# SIS #2 Protocol implementation: measurements and decisions
 
 Polls & Voting service (design from SIS #1), implemented in Java 21 / Spring Boot 3.
-**Public edge: REST/JSON. Internal calls (gateway → services): gRPC.** Every internal operation also
+**Public edge: REST/JSON. Internal calls (gateway -> services): gRPC.** Every internal operation also
 exists as REST/JSON (HTTP/1.1), so the two can be compared on the same code, data and machine.
 
 All numbers below come from `bash loadtest/run-all.sh` (raw output: [results/summary.md](results/summary.md),

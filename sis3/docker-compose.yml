@@ -1,0 +1,203 @@
+# docker compose up --build -d
+#   gateway (public REST)      http://localhost:8080
+#   poll-service  gRPC :9091   REST :8091
+#   vote-service  gRPC :9092   REST :8092
+#   postgres-primary   :5432   pgbouncer-primary :6432
+#   postgres-replica   :5433   pgbouncer-replica :6433
+services:
+  postgres-primary:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: polls
+      POSTGRES_USER: polls
+      POSTGRES_PASSWORD: polls
+    mem_limit: 768m
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      - -c
+      - hot_standby=on
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      # memory/planner tuning for a 512 MB container on SSD
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=384MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - track_io_timing=on
+      - -c
+      - track_wal_io_timing=on
+      # synchronous_commit keeps its default "on". Replication stays async while
+      # synchronous_standby_names is empty; the sync-vs-async test changes that
+      # setting at runtime (ALTER SYSTEM + pg_reload_conf), no restart needed.
+    ports: ["5432:5432"]
+    volumes:
+      - ./db/primary/init-replication.sh:/docker-entrypoint-initdb.d/00-replication.sh:ro
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U polls -d polls"]
+      interval: 2s
+      retries: 30
+
+  postgres-replica:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: polls
+      POSTGRES_PASSWORD: polls
+      PGDATA: /var/lib/postgresql/data
+    mem_limit: 512m
+    entrypoint: ["/bin/sh", "-c", "tr -d '\\r' < /replica-entrypoint.sh > /tmp/entrypoint.sh && chmod +x /tmp/entrypoint.sh && exec /tmp/entrypoint.sh"]
+    ports: ["5433:5432"]
+    volumes:
+      - ./db/replica/entrypoint.sh:/replica-entrypoint.sh:ro
+    depends_on:
+      postgres-primary: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U polls -d polls"]
+      interval: 2s
+      retries: 30
+
+  pgbouncer-primary:
+    image: edoburu/pgbouncer:v1.23.1-p1
+    mem_limit: 64m
+    environment:
+      DB_HOST: postgres-primary
+      DB_PORT: 5432
+      DB_USER: polls
+      DB_PASSWORD: polls
+      DB_NAME: polls
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 500
+      DEFAULT_POOL_SIZE: 12
+      RESERVE_POOL_SIZE: 4
+      MAX_PREPARED_STATEMENTS: 200
+      AUTH_TYPE: scram-sha-256
+    ports: ["6432:5432"]
+    depends_on:
+      postgres-primary: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 5432"]
+      interval: 2s
+      retries: 30
+
+  pgbouncer-replica:
+    image: edoburu/pgbouncer:v1.23.1-p1
+    mem_limit: 64m
+    environment:
+      DB_HOST: postgres-replica
+      DB_PORT: 5432
+      DB_USER: polls
+      DB_PASSWORD: polls
+      DB_NAME: polls
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 500
+      DEFAULT_POOL_SIZE: 12
+      RESERVE_POOL_SIZE: 4
+      MAX_PREPARED_STATEMENTS: 200
+      AUTH_TYPE: scram-sha-256
+    ports: ["6433:5432"]
+    depends_on:
+      postgres-replica: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 5432"]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    mem_limit: 128m
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  poll-service:
+    build:
+      context: .
+      args: { MODULE: poll-service }
+    mem_limit: 576m
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms256m -Xmx320m"
+      DB_PRIMARY_URL: ${DB_PRIMARY_URL:-jdbc:postgresql://pgbouncer-primary:5432/polls}
+      DB_REPLICA_URL: ${DB_REPLICA_URL:-jdbc:postgresql://pgbouncer-replica:5432/polls}
+      DB_REPLICA_DIRECT_URL: jdbc:postgresql://postgres-replica:5432/polls
+      DB_REPLICA_ENABLED: ${DB_REPLICA_ENABLED:-true}
+      DB_RYW_ENABLED: ${DB_RYW_ENABLED:-true}
+      HIKARI_MAX_POOL_SIZE: ${HIKARI_POLL_POOL_SIZE:-6}
+      HIKARI_REPLICA_POOL_SIZE: ${HIKARI_POLL_REPLICA_POOL_SIZE:-8}
+      SPRING_DATA_REDIS_HOST: redis
+    ports: ["9091:9090", "8091:8081"]
+    depends_on:
+      pgbouncer-primary: { condition: service_healthy }
+      pgbouncer-replica: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  vote-service:
+    build:
+      context: .
+      args: { MODULE: vote-service }
+    mem_limit: 576m
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms256m -Xmx320m"
+      DB_PRIMARY_URL: ${DB_PRIMARY_URL:-jdbc:postgresql://pgbouncer-primary:5432/polls}
+      DB_REPLICA_URL: ${DB_REPLICA_URL:-jdbc:postgresql://pgbouncer-replica:5432/polls}
+      DB_REPLICA_DIRECT_URL: jdbc:postgresql://postgres-replica:5432/polls
+      DB_REPLICA_ENABLED: ${DB_REPLICA_ENABLED:-true}
+      DB_RYW_ENABLED: ${DB_RYW_ENABLED:-true}
+      HIKARI_MAX_POOL_SIZE: ${HIKARI_MAX_POOL_SIZE:-10}
+      HIKARI_REPLICA_POOL_SIZE: ${HIKARI_REPLICA_POOL_SIZE:-10}
+      SPRING_DATA_REDIS_HOST: redis
+    ports: ["9092:9090", "8092:8081"]
+    depends_on:
+      pgbouncer-primary: { condition: service_healthy }
+      pgbouncer-replica: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  gateway:
+    build:
+      context: .
+      args: { MODULE: gateway }
+    mem_limit: 576m
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms256m -Xmx320m"
+      BACKENDS_POLL_GRPC_TARGET: dns:///poll-service:9090
+      BACKENDS_POLL_REST_URL: http://poll-service:8081
+      BACKENDS_VOTE_GRPC_TARGET: dns:///vote-service:9090
+      BACKENDS_VOTE_REST_URL: http://vote-service:8081
+      AUTH_TEST_HEADER_ENABLED: "true"
+      AUTH_DEV_ENDPOINTS: "true"
+    ports: ["8080:8080"]
+    depends_on: [poll-service, vote-service]
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    mem_limit: 192m
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    mem_limit: 192m
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/polls.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]

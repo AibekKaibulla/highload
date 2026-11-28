@@ -1,0 +1,194 @@
+=== Q1 GetResults on a hot poll (4,000 votes), VoteLogic.results cache miss ===
+                                                             QUERY PLAN                                                             
+------------------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate (actual time=8.373..8.499 rows=2 loops=1)
+   Group Key: o.option_id
+   Buffers: shared hit=1294
+   ->  Sort (actual time=8.117..8.246 rows=4000 loops=1)
+         Sort Key: o.option_id
+         Sort Method: quicksort  Memory: 222kB
+         Buffers: shared hit=1294
+         ->  Hash Right Join (actual time=0.105..7.481 rows=4000 loops=1)
+               Hash Cond: (v.option_id = o.option_id)
+               Buffers: shared hit=1291
+               ->  Index Scan using votes_pkey on votes v (actual time=0.067..6.776 rows=4000 loops=1)
+                     Index Cond: (poll_id = 1)
+                     Buffers: shared hit=1287
+               ->  Hash (actual time=0.022..0.023 rows=2 loops=1)
+                     Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                     Buffers: shared hit=4
+                     ->  Index Only Scan using options_poll_id_option_id_key on options o (actual time=0.015..0.016 rows=2 loops=1)
+                           Index Cond: (poll_id = 1)
+                           Heap Fetches: 0
+                           Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=180
+ Planning Time: 2.027 ms
+ Execution Time: 8.643 ms
+(24 rows)
+
+=== Q2 CastVote, VoteLogic.cast ===
+                                                           QUERY PLAN                                                           
+--------------------------------------------------------------------------------------------------------------------------------
+ Insert on votes (actual time=0.321..0.325 rows=1 loops=1)
+   Conflict Resolution: NOTHING
+   Conflict Arbiter Indexes: votes_pkey
+   Tuples Inserted: 1
+   Conflicting Tuples: 0
+   Buffers: shared hit=16
+   InitPlan 2 (returns $1)
+     ->  Result (actual time=0.037..0.038 rows=1 loops=1)
+           Buffers: shared hit=4
+           InitPlan 1 (returns $0)
+             ->  Limit (actual time=0.036..0.036 rows=1 loops=1)
+                   Buffers: shared hit=4
+                   ->  Index Only Scan using options_poll_id_option_id_key on options (actual time=0.034..0.035 rows=1 loops=1)
+                         Index Cond: ((poll_id = 777) AND (option_id IS NOT NULL))
+                         Heap Fetches: 0
+                         Buffers: shared hit=4
+   ->  Result (actual time=0.059..0.059 rows=1 loops=1)
+         Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=6
+ Planning Time: 0.257 ms
+ Trigger for constraint votes_user_id_fkey: time=0.903 calls=1
+ Trigger for constraint votes_poll_id_option_id_fkey: time=0.183 calls=1
+ Execution Time: 1.512 ms
+(24 rows)
+
+=== Q3a ListPollsByCreator, polls part (creator 42) ===
+                               QUERY PLAN                                
+-------------------------------------------------------------------------
+ Limit (actual time=3.567..3.569 rows=5 loops=1)
+   Buffers: shared hit=569
+   ->  Sort (actual time=3.566..3.567 rows=5 loops=1)
+         Sort Key: poll_id
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=569
+         ->  Seq Scan on polls (actual time=0.170..3.552 rows=5 loops=1)
+               Filter: ((poll_id > 0) AND (creator_id = 42))
+               Rows Removed by Filter: 49995
+               Buffers: shared hit=569
+ Planning:
+   Buffers: shared hit=34
+ Planning Time: 0.421 ms
+ Execution Time: 3.623 ms
+(14 rows)
+
+=== Q3b options for those polls, OLD code: poll_id BETWEEN min AND max ===
+                                                   QUERY PLAN                                                   
+----------------------------------------------------------------------------------------------------------------
+ Incremental Sort (actual time=0.110..33.216 rows=80002 loops=1)
+   Sort Key: poll_id, "position"
+   Presorted Key: poll_id
+   Full-sort Groups: 2501  Sort Method: quicksort  Average Memory: 26kB  Peak Memory: 26kB
+   Buffers: shared hit=80335
+   ->  Index Scan using options_poll_id_option_id_key on options (actual time=0.015..21.073 rows=80002 loops=1)
+         Index Cond: ((poll_id >= 42) AND (poll_id <= 40042))
+         Buffers: shared hit=80332
+ Planning:
+   Buffers: shared hit=22
+ Planning Time: 0.211 ms
+ Execution Time: 36.734 ms
+(12 rows)
+
+=== Q3c options for those polls, NEW code: poll_id = ANY(ids) ===
+                                                 QUERY PLAN                                                 
+------------------------------------------------------------------------------------------------------------
+ Incremental Sort (actual time=0.099..0.100 rows=10 loops=1)
+   Sort Key: poll_id, "position"
+   Presorted Key: poll_id
+   Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 25kB  Peak Memory: 25kB
+   Buffers: shared hit=28
+   ->  Index Scan using options_poll_id_option_id_key on options (actual time=0.049..0.068 rows=10 loops=1)
+         Index Cond: (poll_id = ANY ('{42,10042,20042,30042,40042}'::integer[]))
+         Buffers: shared hit=28
+ Planning Time: 0.077 ms
+ Execution Time: 0.131 ms
+(10 rows)
+
+=== Q4 ListPolls page (100 polls) + their options ===
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
+ Limit (actual time=0.050..0.074 rows=100 loops=1)
+   Buffers: shared hit=4
+   ->  Index Scan using polls_pkey on polls (actual time=0.049..0.066 rows=100 loops=1)
+         Index Cond: (poll_id > 25000)
+         Buffers: shared hit=4
+ Planning Time: 0.054 ms
+ Execution Time: 0.102 ms
+(7 rows)
+
+                                                 QUERY PLAN                                                  
+-------------------------------------------------------------------------------------------------------------
+ Incremental Sort (actual time=0.115..0.230 rows=200 loops=1)
+   Sort Key: options.poll_id, options."position"
+   Presorted Key: options.poll_id
+   Full-sort Groups: 7  Sort Method: quicksort  Average Memory: 27kB  Peak Memory: 27kB
+   Buffers: shared hit=500
+   InitPlan 1 (returns $0)
+     ->  ProjectSet (actual time=0.002..0.007 rows=100 loops=1)
+           ->  Result (actual time=0.001..0.001 rows=1 loops=1)
+   ->  Index Scan using options_poll_id_option_id_key on options (actual time=0.080..0.186 rows=200 loops=1)
+         Index Cond: (poll_id = ANY ($0))
+         Buffers: shared hit=500
+ Planning Time: 0.084 ms
+ Execution Time: 0.302 ms
+(13 rows)
+
+=== Q5 CounterReconciler (polls with votes in the last 120 s) ===
+                                                       QUERY PLAN                                                       
+------------------------------------------------------------------------------------------------------------------------
+ HashAggregate (actual time=36.568..37.087 rows=3899 loops=1)
+   Group Key: votes.poll_id, votes.option_id
+   Batches: 1  Memory Usage: 1041kB
+   Buffers: shared hit=65374
+   ->  Nested Loop (actual time=9.717..30.652 rows=38858 loops=1)
+         Buffers: shared hit=65374
+         ->  HashAggregate (actual time=9.569..9.945 rows=1950 loops=1)
+               Group Key: votes_1.poll_id
+               Batches: 1  Memory Usage: 241kB
+               Buffers: shared hit=20801
+               ->  Index Scan using votes_created_at_idx on votes votes_1 (actual time=0.026..6.638 rows=23378 loops=1)
+                     Index Cond: (created_at > (now() - '00:02:00'::interval))
+                     Buffers: shared hit=20801
+         ->  Index Scan using votes_pkey on votes (actual time=0.002..0.009 rows=20 loops=1950)
+               Index Cond: (poll_id = votes_1.poll_id)
+               Buffers: shared hit=44573
+ Planning:
+   Buffers: shared hit=28
+ Planning Time: 0.381 ms
+ Execution Time: 37.674 ms
+(20 rows)
+
+=== Q6 idempotency key cleanup (hourly) ===
+                                  QUERY PLAN                                  
+------------------------------------------------------------------------------
+ Delete on idempotency_keys (actual time=9.437..9.438 rows=0 loops=1)
+   Buffers: shared hit=385
+   ->  Seq Scan on idempotency_keys (actual time=9.436..9.436 rows=0 loops=1)
+         Filter: (created_at < (now() - '24:00:00'::interval))
+         Rows Removed by Filter: 10000
+         Buffers: shared hit=385
+ Planning:
+   Buffers: shared hit=27 dirtied=1
+ Planning Time: 0.422 ms
+ Execution Time: 9.621 ms
+(10 rows)
+
+=== Table and index sizes ===
+            relname            |  size   
+-------------------------------+---------
+ votes                         | 26 MB
+ votes_created_at_idx          | 14 MB
+ options                       | 6512 kB
+ users                         | 5096 kB
+ polls                         | 4552 kB
+ options_poll_id_option_id_key | 3312 kB
+ idempotency_keys              | 3080 kB
+ users_pkey                    | 2208 kB
+ options_pkey                  | 2208 kB
+ idempotency_keys_pkey         | 1200 kB
+ polls_pkey                    | 1112 kB
+(11 rows)
+

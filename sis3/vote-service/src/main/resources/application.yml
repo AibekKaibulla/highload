@@ -1,0 +1,67 @@
+server:
+  port: 8081          # internal REST/JSON baseline (HTTP/1.1)
+grpc:
+  port: 9090          # internal gRPC (HTTP/2)
+
+spring:
+  application:
+    name: vote-service
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  datasource:
+    url: ${DB_PRIMARY_URL:jdbc:postgresql://localhost:5432/polls}
+    username: ${DB_USERNAME:polls}
+    password: ${DB_PASSWORD:polls}
+    hikari:
+      # Sized via Little's Law + 4-core ceiling: 3000 RPS * 3 ms ~ 9 active connections.
+      maximum-pool-size: ${HIKARI_MAX_POOL_SIZE:10}
+      minimum-idle: ${HIKARI_MAX_POOL_SIZE:10}
+      connection-timeout: 500
+      max-lifetime: 1500000
+      leak-detection-threshold: 20000
+    replica:
+      url: ${DB_REPLICA_URL:}
+      username: ${DB_USERNAME:polls}
+      password: ${DB_PASSWORD:polls}
+      hikari:
+        maximum-pool-size: ${HIKARI_REPLICA_POOL_SIZE:10}
+        minimum-idle: ${HIKARI_REPLICA_POOL_SIZE:10}
+        connection-timeout: 500
+        max-lifetime: 1500000
+        leak-detection-threshold: 20000
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 50ms
+      connect-timeout: 500ms
+
+app:
+  db:
+    replica-enabled: ${DB_REPLICA_ENABLED:false}
+    max-lag-ms: ${DB_MAX_LAG_MS:500}
+    ryw-enabled: ${DB_RYW_ENABLED:true}
+    ryw-window-ms: ${DB_RYW_WINDOW_MS:3000}
+    lag-poll-interval-ms: 1000
+    replica-direct-url: ${DB_REPLICA_DIRECT_URL:}
+    replica-username: ${DB_USERNAME:polls}
+    replica-password: ${DB_PASSWORD:polls}
+
+reconciler:
+  interval-ms: 60000
+  window-seconds: 120
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+    tags:
+      application: ${spring.application.name}

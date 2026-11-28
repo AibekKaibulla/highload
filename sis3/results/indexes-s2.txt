@@ -1,0 +1,15 @@
+     relname      |           indexrelname           | idx_scan |  size   
+------------------+----------------------------------+----------+---------
+ idempotency_keys | idempotency_keys_created_at_idx  |        0 | 88 kB
+ idempotency_keys | idempotency_keys_pkey            |        0 | 1200 kB
+ options          | options_pkey                     |    23250 | 2208 kB
+ options          | options_poll_id_option_id_key    |    22011 | 3312 kB
+ options          | options_poll_pos_cov_idx         |  1780160 | 5760 kB
+ polls            | polls_creator_poll_cov_idx       |    18532 | 4200 kB
+ polls            | polls_pkey                       |    16785 | 1112 kB
+ users            | users_pkey                       |    23250 | 2208 kB
+ votes_p00        | votes_p00_created_at_poll_id_idx |        8 | 1104 kB
+ votes_p00        | votes_p00_pkey                   |     1335 | 968 kB
+ votes_p00        | votes_p00_poll_id_option_id_idx  |     1953 | 360 kB
+(11 rows)
+
