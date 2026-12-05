@@ -1,0 +1,29 @@
+# Single node: every extra kind worker costs ~150 MB of the 5 GB Docker VM.
+# kind create cluster --name polls --config k8s/kind-config.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+      - |
+        kind: KubeletConfiguration
+        # Evict before the VM itself runs out of memory (kind default is 100Mi).
+        evictionHard:
+          memory.available: "200Mi"
+        # The control plane (apiserver ~270Mi, etcd, controller-manager, kubelet, containerd) has no
+        # memory requests. Without this, allocatable = whole VM and the scheduler happily placed every
+        # HPA replica: the VM swapped and p99 went to seconds (results/README of the first run).
+        systemReserved:
+          memory: "700Mi"
+    extraPortMappings:
+      - containerPort: 80        # ingress-nginx hostPort -> http://localhost:8080 on Windows (same URL as compose)
+        hostPort: 8080
+        protocol: TCP
+      - containerPort: 30090     # Prometheus NodePort -> http://localhost:9090
+        hostPort: 9090
+        protocol: TCP

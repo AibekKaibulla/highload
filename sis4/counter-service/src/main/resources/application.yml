@@ -1,0 +1,62 @@
+server:
+  port: 8081
+  shutdown: graceful
+
+spring:
+  application:
+    name: counter-service
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 200ms        # one Lua call per batch of up to 500 events
+      connect-timeout: 500ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9094}
+    consumer:
+      group-id: counter-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false     # offsets only after Redis is updated
+      max-poll-records: 500
+      properties:
+        max.poll.interval.ms: 120000
+        partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+    producer:                       # only for the dead letter topic and /admin/poison
+      acks: all
+      properties:
+        enable.idempotence: true
+        delivery.timeout.ms: 30000
+        max.block.ms: 5000
+    listener:
+      type: batch
+      ack-mode: batch
+      # 6 partitions = HPA max 2 pods x 3 consumer threads: no thread ever sits idle without a partition
+      concurrency: ${KAFKA_CONCURRENCY:3}
+
+app:
+  topic: poll.votes.v1
+  dedupe: ${COUNTER_DEDUPE:true}
+  dedupe-ttl-seconds: 120
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    redis:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}

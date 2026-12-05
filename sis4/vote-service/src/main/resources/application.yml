@@ -1,0 +1,115 @@
+server:
+  port: 8081          # internal REST/JSON baseline (HTTP/1.1)
+  shutdown: graceful  # finish in-flight requests on SIGTERM (Kubernetes rolling update)
+grpc:
+  port: 9090          # internal gRPC (HTTP/2)
+  # Close each client connection after ~30 s (GOAWAY, in-flight calls finish). The gateway then
+  # re-resolves DNS and spreads load over pods that the HPA added after the connection was made.
+  max-connection-age-ms: ${GRPC_MAX_CONNECTION_AGE_MS:30000}
+
+spring:
+  application:
+    name: vote-service
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  datasource:
+    url: ${DB_PRIMARY_URL:jdbc:postgresql://localhost:5432/polls}
+    username: ${DB_USERNAME:polls}
+    password: ${DB_PASSWORD:polls}
+    hikari:
+      # Sized via Little's Law + 4-core ceiling: 3000 RPS * 3 ms ~ 9 active connections.
+      maximum-pool-size: ${HIKARI_MAX_POOL_SIZE:10}
+      minimum-idle: ${HIKARI_MAX_POOL_SIZE:10}
+      connection-timeout: 500
+      max-lifetime: 1500000
+      leak-detection-threshold: 20000
+    replica:
+      url: ${DB_REPLICA_URL:}
+      username: ${DB_USERNAME:polls}
+      password: ${DB_PASSWORD:polls}
+      hikari:
+        maximum-pool-size: ${HIKARI_REPLICA_POOL_SIZE:10}
+        minimum-idle: ${HIKARI_REPLICA_POOL_SIZE:10}
+        connection-timeout: 500
+        max-lifetime: 1500000
+        leak-detection-threshold: 20000
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 50ms
+      connect-timeout: 500ms
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9094}
+    producer:
+      # Lecture 9 "five settings and one callback" (the callback = OutboxRelay waits for every ack)
+      acks: all
+      compression-type: zstd
+      batch-size: 65536
+      properties:
+        enable.idempotence: true
+        linger.ms: 10
+        delivery.timeout.ms: 30000
+        request.timeout.ms: 5000
+        max.block.ms: 5000           # send() must not hang 60 s when no broker is reachable
+
+app:
+  db:
+    replica-enabled: ${DB_REPLICA_ENABLED:false}
+    max-lag-ms: ${DB_MAX_LAG_MS:500}
+    ryw-enabled: ${DB_RYW_ENABLED:true}
+    ryw-window-ms: ${DB_RYW_WINDOW_MS:3000}
+    lag-poll-interval-ms: 1000
+    replica-direct-url: ${DB_REPLICA_DIRECT_URL:}
+    replica-username: ${DB_USERNAME:polls}
+    replica-password: ${DB_PASSWORD:polls}
+
+  cache:
+    mode: ${CACHE_MODE:l1}          # none | redis | l1  (runtime: PUT /admin/cache)
+    l1-ttl-ms: ${CACHE_L1_TTL_MS:1000}
+    coalesce: ${CACHE_COALESCE:true}
+    counts-ttl: ${CACHE_COUNTS_TTL:10m}
+  votes:
+    counter-mode: ${COUNTER_MODE:outbox}   # outbox | dual-write (runtime: PUT /admin/votes)
+  outbox:
+    relay-enabled: ${OUTBOX_RELAY_ENABLED:true}
+    topic: poll.votes.v1
+    poll-ms: 50
+    batch-size: 500
+    send-timeout-ms: 10000
+
+reconciler:
+  enabled: ${RECONCILER_ENABLED:true}
+  interval-ms: 60000
+  window-seconds: 120
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true   # /actuator/health/liveness and /readiness for Kubernetes
+      group:
+        readiness:
+          include: readinessState,warmup   # not Ready until the JIT warm-up ran (Warmup.java)
+  health:
+    redis:
+      enabled: false    # Redis is a cache: its outage must not make the pod "unhealthy"
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+    tags:
+      application: ${spring.application.name}
+
+app.warmup:
+  seconds: ${WARMUP_SECONDS:0}   # 0 = off (compose dev loop); Kubernetes sets 15 (k8s/apps/config.yaml)
+  threads: 4

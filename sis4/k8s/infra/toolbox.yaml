@@ -1,0 +1,45 @@
+# Helper pods for scripts:
+#  toolbox     curl into individual pods (admin endpoints of EVERY replica, not one behind a Service)
+#  kafka-tools Kafka CLI (topics, consumer-group lag); the native broker image has no CLI.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: toolbox
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: toolbox } }
+  template:
+    metadata:
+      labels: { app: toolbox }
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: curl
+          image: curlimages/curl:8.11.1
+          command: ["sleep", "infinity"]
+          resources:
+            requests: { cpu: 10m, memory: 8Mi }
+            limits: { memory: 32Mi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-tools
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: kafka-tools } }
+  template:
+    metadata:
+      labels: { app: kafka-tools }
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: kafka
+          image: apache/kafka:4.0.0
+          command: ["sleep", "infinity"]
+          env:
+            - { name: KAFKA_HEAP_OPTS, value: "-Xmx96m -Xms32m" }
+            - { name: BOOTSTRAP, value: "kafka-0.kafka-headless:9092,kafka-1.kafka-headless:9092,kafka-2.kafka-headless:9092" }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 256Mi }

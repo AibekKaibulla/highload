@@ -1,0 +1,29 @@
+# Cluster add-ons, pinned and vendored (no download at deploy time):
+#  metrics-server v0.9.1  -> CPU/memory metrics for the HPA and `kubectl top`
+#  ingress-nginx  v1.15.1 -> L7 entry point. NOTE: ingress-nginx was retired in March 2026; this is
+#                            its final release, fine for a local lab. Production: Gateway API (Envoy Gateway).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - metrics-server.yaml
+  - ingress-nginx.yaml
+patches:
+  - target: { kind: Deployment, name: metrics-server, namespace: kube-system }
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --kubelet-insecure-tls        # kind's kubelet serves a self-signed certificate
+  - target: { kind: Deployment, name: ingress-nginx-controller, namespace: ingress-nginx }
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 100m, memory: 90Mi }, limits: { memory: 192Mi } }
+  - target: { kind: ConfigMap, name: ingress-nginx-controller, namespace: ingress-nginx }
+    patch: |
+      - op: add
+        path: /data
+        value:
+          worker-processes: "2"              # default "auto" = 8 workers on this laptop, ~15 MB each
+          upstream-keepalive-connections: "64"
+          enable-access-log-for-default-backend: "false"
+          disable-access-log: "true"         # access logs cost CPU at thousands of req/s

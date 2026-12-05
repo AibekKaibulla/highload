@@ -1,0 +1,73 @@
+# Postgres as a StatefulSet: stable identity + its own PersistentVolume (kind: local-path).
+# One instance only: the read replica was SIS3's topic and does not fit the memory budget here.
+# init.sql (schema) and seed.sql come from ConfigMaps created by k8s/up.sh.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector: { app: postgres }
+  ports: [{ name: pg, port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector: { matchLabels: { app: postgres } }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          args:
+            - -c
+            - max_connections=100           # PgBouncer keeps real backends <= 16
+            - -c
+            - shared_buffers=128MB
+            - -c
+            - effective_cache_size=320MB
+            - -c
+            - random_page_cost=1.1
+            - -c
+            - shared_preload_libraries=pg_stat_statements
+            - -c
+            - track_io_timing=on
+            - -c
+            - synchronous_commit=on
+          env:
+            - { name: POSTGRES_DB, value: polls }
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: polls-secrets, key: DB_USERNAME } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: polls-secrets, key: DB_PASSWORD } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports: [{ name: pg, containerPort: 5432 }]
+          resources:
+            requests: { cpu: 500m, memory: 384Mi }
+            limits: { memory: 576Mi }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "polls", "-d", "polls"] }
+            periodSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d }
+            - { name: seed, mountPath: /seed }
+            - { name: shm, mountPath: /dev/shm }
+      volumes:
+        - name: init
+          configMap: { name: db-init }
+        - name: seed
+          configMap: { name: db-seed }
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 64Mi }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 3Gi } }

@@ -1,0 +1,33 @@
+# Cache only (no persistence): losing it costs a rebuild from Postgres, not data.
+# Lecture 5: maxmemory + allkeys-lfu, otherwise Redis grows until the OOM killer stops it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+spec:
+  selector: { app: redis }
+  ports: [{ name: redis, port: 6379 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata:
+      labels: { app: redis }
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          args: ["redis-server", "--save", "", "--appendonly", "no",
+                 "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lfu"]
+          ports: [{ name: redis, containerPort: 6379 }]
+          resources:
+            requests: { cpu: 100m, memory: 80Mi }    # maxmemory 64mb + overhead
+            limits: { memory: 96Mi }
+          readinessProbe:
+            exec: { command: ["redis-cli", "ping"] }
+            periodSeconds: 5

@@ -1,0 +1,29 @@
+# Applied by up.sh after the brokers/DB are up (Jobs are immutable, so not part of the kustomization).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics
+  namespace: polls
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: topics
+          image: apache/kafka:4.0.0
+          env:
+            - { name: KAFKA_HEAP_OPTS, value: "-Xmx96m" }
+            - { name: B, value: "kafka-0.kafka-headless:9092,kafka-1.kafka-headless:9092,kafka-2.kafka-headless:9092" }
+          command: ["/bin/sh", "-c"]
+          # 6 partitions >= peak consumers (counter-service HPA max 2 pods x 3 threads).
+          # Chosen up front: adding partitions later remaps keys (Lecture 9).
+          args:
+            - set -e;
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server $B --create --if-not-exists
+                --topic poll.votes.v1 --partitions 6 --replication-factor 3
+                --config min.insync.replicas=2;
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server $B --create --if-not-exists
+                --topic poll.votes.v1.dlt --partitions 3 --replication-factor 3
+                --config min.insync.replicas=2 --config retention.ms=604800000;
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server $B --describe --topic poll.votes.v1

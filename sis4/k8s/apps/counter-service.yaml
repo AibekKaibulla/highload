@@ -1,0 +1,94 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: counter-service
+spec:
+  selector: { app: counter-service }
+  ports:
+    - { name: http, port: 8081, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: counter-service
+spec:
+  revisionHistoryLimit: 3   # no "replicas:": the HPA owns the count, re-applying must not reset it
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }   # never fewer ready pods than before
+  selector: { matchLabels: { app: counter-service } }
+  template:
+    metadata:
+      labels: { app: counter-service }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8081"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: app
+          image: polls/counter-service:sis4
+          imagePullPolicy: Never        # loaded into kind with `kind load docker-image`
+          envFrom:
+            - configMapRef: { name: polls-config }
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Xms80m -Xmx80m $(JAVA_COMMON)"
+            - name: DB_USERNAME
+              valueFrom: { secretKeyRef: { name: polls-secrets, key: DB_USERNAME } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: polls-secrets, key: DB_PASSWORD } }
+          ports:
+            - { name: http, containerPort: 8081 }
+          resources:
+            # CPU request = the unit the HPA target is measured in. No CPU limit: CFS throttling
+            # adds 100 ms stalls to p99 (week 14); the limit-vs-no-limit run is experiment E4.
+            requests: { cpu: 200m, memory: 240Mi }   # measured 220-225Mi
+            limits: { memory: 320Mi }
+          startupProbe:                 # JVM + Spring start takes 15-40 s under load; liveness waits for it
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:               # own state only (not DB/Redis): a shared outage must not
+            httpGet: { path: /actuator/health/readiness, port: http }   # mark every pod unready at once
+            periodSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 2
+          lifecycle:
+            preStop:
+              # Keep serving for 5 s after SIGTERM is scheduled: kube-proxy, DNS and ingress need that
+              # long to stop sending new requests here. Then Spring/gRPC drain in-flight calls.
+              exec: { command: ["sleep", "5"] }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: counter-service
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: counter-service }
+  minReplicas: 1
+  maxReplicas: 1   # memory budget (REPORT 4.3): 9 JVMs at max swapped the 5 GB VM
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 60 }   # headroom for the ~60 s it takes a new pod to help
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies: [{ type: Percent, value: 100, periodSeconds: 15 }]
+    scaleDown:
+      stabilizationWindowSeconds: 60     # default 300 s; shortened so a test run shows scale-down
+      policies: [{ type: Pods, value: 1, periodSeconds: 30 }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: counter-service
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: counter-service } }

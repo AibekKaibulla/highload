@@ -1,0 +1,27 @@
+# Applied by up.sh after the brokers/DB are up (Jobs are immutable, so not part of the kustomization).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-seed
+  namespace: polls
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: seed
+          image: postgres:16-alpine
+          env:
+            - { name: PGHOST, value: postgres }
+            - { name: PGDATABASE, value: polls }
+            - name: PGUSER
+              valueFrom: { secretKeyRef: { name: polls-secrets, key: DB_USERNAME } }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: polls-secrets, key: DB_PASSWORD } }
+          command: ["/bin/sh", "-c", "psql -v ON_ERROR_STOP=1 -f /seed/seed.sql && psql -c 'VACUUM ANALYZE'"]
+          volumeMounts:
+            - { name: seed, mountPath: /seed }
+      volumes:
+        - name: seed
+          configMap: { name: db-seed }

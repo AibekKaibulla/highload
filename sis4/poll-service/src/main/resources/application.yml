@@ -1,0 +1,84 @@
+server:
+  port: 8081          # internal REST/JSON baseline (HTTP/1.1)
+  shutdown: graceful
+grpc:
+  port: 9090          # internal gRPC (HTTP/2)
+  max-connection-age-ms: ${GRPC_MAX_CONNECTION_AGE_MS:30000}
+
+spring:
+  application:
+    name: poll-service
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  datasource:
+    url: ${DB_PRIMARY_URL:jdbc:postgresql://localhost:5432/polls}
+    username: ${DB_USERNAME:polls}
+    password: ${DB_PASSWORD:polls}
+    hikari:
+      maximum-pool-size: ${HIKARI_MAX_POOL_SIZE:6}
+      minimum-idle: ${HIKARI_MAX_POOL_SIZE:6}
+      connection-timeout: 500
+      max-lifetime: 1500000
+      leak-detection-threshold: 20000
+    replica:
+      url: ${DB_REPLICA_URL:}
+      username: ${DB_USERNAME:polls}
+      password: ${DB_PASSWORD:polls}
+      hikari:
+        maximum-pool-size: ${HIKARI_REPLICA_POOL_SIZE:8}
+        minimum-idle: ${HIKARI_REPLICA_POOL_SIZE:8}
+        connection-timeout: 500
+        max-lifetime: 1500000
+        leak-detection-threshold: 20000
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 50ms
+      connect-timeout: 500ms
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+app:
+  db:
+    replica-enabled: ${DB_REPLICA_ENABLED:false}
+    max-lag-ms: ${DB_MAX_LAG_MS:500}
+    ryw-enabled: ${DB_RYW_ENABLED:true}
+    ryw-window-ms: ${DB_RYW_WINDOW_MS:3000}
+    lag-poll-interval-ms: 1000
+    replica-direct-url: ${DB_REPLICA_DIRECT_URL:}
+    replica-username: ${DB_USERNAME:polls}
+    replica-password: ${DB_PASSWORD:polls}
+  cache:
+    mode: ${CACHE_MODE:l1}          # none | redis | l1  (runtime: PUT /admin/cache)
+    l1-ttl-ms: ${CACHE_POLL_L1_TTL_MS:60000}   # polls never change after creation
+    coalesce: ${CACHE_COALESCE:true}
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,warmup   # not Ready until the JIT warm-up ran (Warmup.java)
+  health:
+    redis:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+    tags:
+      application: ${spring.application.name}
+
+app.warmup:
+  seconds: ${WARMUP_SECONDS:0}   # 0 = off (compose dev loop); Kubernetes sets 15 (k8s/apps/config.yaml)
+  threads: 4

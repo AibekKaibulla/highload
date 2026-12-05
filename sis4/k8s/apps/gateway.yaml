@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  selector: { app: gateway }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  revisionHistoryLimit: 3   # no "replicas:": the HPA owns the count, re-applying must not reset it
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }   # never fewer ready pods than before
+  selector: { matchLabels: { app: gateway } }
+  template:
+    metadata:
+      labels: { app: gateway }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: app
+          image: polls/gateway:sis4
+          imagePullPolicy: Never        # loaded into kind with `kind load docker-image`
+          envFrom:
+            - configMapRef: { name: polls-config }
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Xms112m -Xmx112m $(JAVA_COMMON)"
+            - name: DB_USERNAME
+              valueFrom: { secretKeyRef: { name: polls-secrets, key: DB_USERNAME } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: polls-secrets, key: DB_PASSWORD } }
+            - { name: BACKENDS_POLL_GRPC_TARGET, value: "dns:///poll-service.polls.svc.cluster.local:9090" }
+            - { name: BACKENDS_POLL_REST_URL, value: "http://poll-service:8081" }
+            - { name: BACKENDS_VOTE_GRPC_TARGET, value: "dns:///vote-service.polls.svc.cluster.local:9090" }
+            - { name: BACKENDS_VOTE_REST_URL, value: "http://vote-service:8081" }
+            - { name: AUTH_TEST_HEADER_ENABLED, value: "true" }   # load tests send X-User-Id
+            - { name: AUTH_DEV_ENDPOINTS, value: "true" }        # /admin/* (not routed by the ingress)
+            - name: AUTH_JWT_SECRET
+              valueFrom: { secretKeyRef: { name: polls-secrets, key: AUTH_JWT_SECRET } }
+          ports:
+            - { name: http, containerPort: 8080 }
+          resources:
+            # CPU request = the unit the HPA target is measured in. No CPU limit: CFS throttling
+            # adds 100 ms stalls to p99 (week 14); the limit-vs-no-limit run is experiment E4.
+            requests: { cpu: 300m, memory: 320Mi }   # measured 220-375Mi working set under load
+            limits: { memory: 448Mi }
+          startupProbe:                 # JVM + Spring start takes 15-40 s under load; liveness waits for it
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:               # own state only (not DB/Redis): a shared outage must not
+            httpGet: { path: /actuator/health/readiness, port: http }   # mark every pod unready at once
+            periodSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 2
+          lifecycle:
+            preStop:
+              # Keep serving for 5 s after SIGTERM is scheduled: kube-proxy, DNS and ingress need that
+              # long to stop sending new requests here. Then Spring/gRPC drain in-flight calls.
+              exec: { command: ["sleep", "5"] }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: gateway
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: gateway }
+  minReplicas: 1
+  maxReplicas: 2
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 60 }   # headroom for the ~60 s it takes a new pod to help
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies: [{ type: Percent, value: 100, periodSeconds: 15 }]
+    scaleDown:
+      stabilizationWindowSeconds: 60     # default 300 s; shortened so a test run shows scale-down
+      policies: [{ type: Pods, value: 1, periodSeconds: 30 }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gateway
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: gateway } }

@@ -1,0 +1,89 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: gateway
+  threads:
+    virtual:
+      enabled: true     # each public request on a virtual thread; blocking backend calls are cheap
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  data:
+    redis:                   # only for the global per-user rate limiter
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: 6379
+      timeout: 20ms          # on the hot path of every vote; the limiter fails open
+      connect-timeout: 500ms
+
+# Resilience settings. Can be changed at runtime with PUT /admin/settings (for experiments).
+gateway:
+  protocol: grpc             # grpc | rest  -> which internal transport to use
+  # Total budget per public request. SIS2/3 used 100 ms (= the p99 target) on compose. On the kind node the
+  # HEALTHY backend p99 at 300 RPS is 66 ms (get_results) to 123 ms (cast_vote), from CPU run-queue delay:
+  # a deadline below the healthy p99 turns slowness into errors and trips the breaker (REPORT 3.1).
+  deadline-ms: ${GATEWAY_DEADLINE_MS:250}
+  attempt-timeout-ms: 0      # 0 = each attempt may use the whole remaining budget
+  max-attempts: 3            # 1 try + at most 2 retries
+  base-backoff-ms: 10        # backoff window: 10, 20, 40 ... ms
+  max-backoff-ms: 50         # cap
+  jitter: true               # full jitter: sleep random(0, window)
+  retry-on-deadline: false   # retry DEADLINE_EXCEEDED attempts (only useful with attempt-timeout-ms > 0)
+
+# SIS4 resilience patterns (runtime: PUT /admin/resilience). Reasoning in Guards / RetryBudget / ...
+resilience:
+  circuit-breaker: ${RES_CIRCUIT_BREAKER:true}
+  bulkhead: ${RES_BULKHEAD:true}
+  vote-bulkhead: 64          # Little: 3000/s x 10 ms = 30 in flight -> 2x headroom
+  poll-bulkhead: 32
+  retry-budget: ${RES_RETRY_BUDGET:true}
+  retry-ratio: 0.1           # retries <= 10 % of successes
+  rate-limit: ${RES_RATE_LIMIT:true}
+  votes-per-second: 5        # per user; a human does not vote 5 times a second
+  vote-burst: 10
+  stale-fallback: ${RES_STALE_FALLBACK:true}
+  max-inflight: ${RES_MAX_INFLIGHT:400}
+  breaker-open-ms: 5000
+
+backends:
+  connect-timeout-ms: 500    # TCP connect inside one datacenter takes < 1 ms; 500 ms = clearly down
+  poll:
+    grpc-target: dns:///localhost:9091
+    rest-url: http://localhost:8091
+  vote:
+    grpc-target: dns:///localhost:9092
+    rest-url: http://localhost:8092
+
+auth:
+  jwt-secret: dev-secret-change-me-it-must-be-at-least-32-bytes
+  test-header-enabled: false # load tests only: accept X-User-Id instead of a JWT
+  dev-endpoints: false       # GET /dev/token?user_id=1 issues a test JWT
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,warmup   # not Ready until the JIT warm-up ran (Warmup.java)
+  health:
+    redis:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+    tags:
+      application: ${spring.application.name}
+
+app.warmup:
+  seconds: ${WARMUP_SECONDS:0}   # 0 = off (compose dev loop); Kubernetes sets 15 (k8s/apps/config.yaml)
+  threads: 4

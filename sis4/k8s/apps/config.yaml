@@ -1,0 +1,17 @@
+# Settings shared by the services. Changing them = `kubectl apply -k` + rollout restart.
+# Experiments flip runtime switches through /admin endpoints of every pod instead (loadtest/k8s-lib.sh).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: polls-config
+data:
+  DB_PRIMARY_URL: jdbc:postgresql://pgbouncer:5432/polls
+  DB_REPLICA_ENABLED: "false"     # no replica in this deployment (SIS3 measured it)
+  DB_RYW_ENABLED: "false"         # read-your-writes routing is only needed with a replica
+  SPRING_DATA_REDIS_HOST: redis
+  KAFKA_BOOTSTRAP: kafka-0.kafka-headless:9092,kafka-1.kafka-headless:9092,kafka-2.kafka-headless:9092
+  # JVM: fixed heap (smaller than the container limit by metaspace + code cache + threads + Netty buffers),
+  # SerialGC: 1-2 cores per pod, small heaps -> lowest footprint and no GC threads competing for CPU.
+  # DNS cache 5 s: gRPC re-resolution after GOAWAY must see pods the HPA just added.
+  WARMUP_SECONDS: "15"          # readiness waits for 15 s of self-calls (JIT warm-up, Warmup.java)
+  JAVA_COMMON: "-XX:+UseSerialGC -Xss256k -XX:+ExitOnOutOfMemoryError -XX:ReservedCodeCacheSize=48m -XX:MaxMetaspaceSize=128m -Dnetworkaddress.cache.ttl=5 -Dsun.net.inetaddr.ttl=5"
